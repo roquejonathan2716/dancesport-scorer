@@ -1,0 +1,94 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DanceSport Scorer</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#3b1457">
+<style>
+:root{--bg:#f7f5fa;--fg:#22102f;--card:#fff;--a:#3b1457;--l:#cfc3da;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#160b1f;--fg:#f1eaf7;--card:#24142f;--a:#8a4fb5;--l:#4b3659}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+header{background:#3b1457;color:#fff;padding:18px 16px;font:700 24px Georgia,serif;border-bottom:4px solid #e0b64a}
+main{max-width:700px;margin:auto;padding:14px}
+label{display:block;margin:10px 0 4px}input,textarea,select{width:100%;box-sizing:border-box;padding:10px;font:inherit;background:var(--card);color:var(--fg);border:1px solid var(--l);border-radius:6px}
+button{padding:12px 16px;margin:12px 8px 0 0;border:0;border-radius:6px;background:var(--a);color:#fff;font:600 15px system-ui}
+.s{overflow-x:auto}table{border-collapse:collapse;margin-top:8px;background:var(--card)}td,th{border:1px solid var(--l);padding:5px 8px;text-align:center}td input{width:52px;text-align:center;padding:8px 2px}.bad{color:#d33}
+</style></head><body><header>DanceSport Scorer</header><main>
+<label>Event<input id="ev" placeholder="Adult Latin Open"></label>
+<label>Round<select id="type"><option value="final">Final (judges rank couples)</option><option value="pre">Preliminary (judges recall couples)</option></select></label>
+<label>Couple numbers, separated by commas<input id="cp" value="11,12,13,14,15,16"></label>
+<label>Number of judges (odd)<input id="jn" type="number" value="5" min="3" max="15"></label>
+<label>Dances, separated by commas<input id="dn" value="Cha Cha,Samba,Rumba,Paso Doble,Jive"></label>
+<button id="make">Make score sheets</button><button id="clear">Clear event</button>
+<div id="sheets"></div><div id="msg" class="bad" role="alert"></div><div id="out"></div></main>
+<script>
+const $=i=>document.getElementById(i),ids=['ev','type','cp','jn','dn'];
+let S=null,M={};
+const save=()=>{try{localStorage.setItem('ds',JSON.stringify({S,M,f:ids.map(i=>$(i).value)}))}catch(e){}};
+const list=v=>v.split(',').map(x=>x.trim()).filter(Boolean);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const J=j=>String.fromCharCode(65+j);
+function draw(){
+ $('out').innerHTML='';$('msg').textContent='';
+ $('sheets').innerHTML=S.d.map((d,x)=>`<h3>${esc(d)}</h3><div class="s"><table><tr><th>No.</th>${[...Array(S.j)].map((_,j)=>`<th>${J(j)}</th>`).join('')}</tr>${S.c.map((c,i)=>`<tr><th>${esc(c)}</th>${[...Array(S.j)].map((_,j)=>{const k=x+'-'+i+'-'+j,v=M[k]||'';return `<td>${S.t=='final'?`<input inputmode="numeric" data-k="${k}" value="${esc(v)}">`:`<input type="checkbox" data-k="${k}" ${v?'checked':''}>`}</td>`}).join('')}</tr>`).join('')}</table></div>`).join('')+'<button id="go">Calculate results</button>';
+ $('go').onclick=calc;
+}
+$('make').onclick=()=>{
+ const c=list($('cp').value),d=list($('dn').value),j=+$('jn').value;
+ if(c.length<2||!d.length||!(j>=3&&j<=15&&j%2)||new Set(c).size<c.length){$('msg').textContent='Enter at least 2 different couples, 1 dance, and an odd number of judges from 3 to 15.';return}
+ S={c,d,j,t:$('type').value};M={};draw();save();
+};
+$('sheets').oninput=e=>{const k=e.target.dataset.k;if(!k)return;M[k]=e.target.type=='checkbox'?e.target.checked:e.target.value;$('out').innerHTML='';save()};
+let armed=false;
+$('clear').onclick=()=>{if(!armed){armed=true;$('clear').textContent='Tap again to clear';return}armed=false;$('clear').textContent='Clear event';S=null;M={};$('sheets').innerHTML=$('out').innerHTML='';save()};
+const cnt=(m,k)=>m.filter(v=>v<=k).length,sum=(m,k)=>m.reduce((a,v)=>v<=k?a+v:a,0);
+/* Skating System rules 5-8 for one dance; marks[i] = couple i's marks */
+function dance(marks,maj){
+ const n=marks.length,res=Array(n).fill(0);let pos=1;
+ const give=g=>{g.forEach(i=>res[i]=pos+(g.length-1)/2);pos+=g.length};
+ function solve(g,k){
+  const cmp=(a,b)=>cnt(marks[b],k)-cnt(marks[a],k)||sum(marks[a],k)-sum(marks[b],k);
+  g.sort(cmp);
+  while(g.length){const t=g.filter(i=>!cmp(g[0],i));g=g.slice(t.length);
+   if(t.length==1||k>=n)give(t);else solve(t,k+1)}
+ }
+ for(let k=1;k<=n;k++)solve(marks.map((_,i)=>i).filter(i=>!res[i]&&cnt(marks[i],k)>=maj),k);
+ return res;
+}
+/* Rules 9-11 across all dances */
+function overall(places,all){
+ const tot=places.map(p=>p.reduce((a,b)=>a+b,0)),res=[],n=tot.length;let pos=1;
+ const best=(g,m,k)=>{const c=(a,b)=>cnt(m[b],k)-cnt(m[a],k)||sum(m[a],k)-sum(m[b],k);g=[...g].sort(c);return g.filter(i=>!c(g[0],i))};
+ let left=tot.map((_,i)=>i);
+ while(left.length){
+  const low=Math.min(...left.map(i=>tot[i]));let g=left.filter(i=>tot[i]==low);
+  while(g.length){
+   let w=best(g,places,pos);
+   if(w.length>1){for(let k=pos;k<=n;k++){const x=best(w,all,k);if(x.length<w.length){w=x;break}}}
+   w.forEach(i=>res[i]=pos+(w.length-1)/2);pos+=w.length;
+   g=g.filter(i=>!w.includes(i));left=left.filter(i=>!w.includes(i));
+  }
+ }
+ return {tot,res};
+}
+function calc(){
+ $('msg').textContent='';$('out').innerHTML='';
+ const {c,d,j,t}=S,n=c.length;
+ const marks=d.map((_,x)=>c.map((_,i)=>[...Array(j)].map((_,k)=>Number(M[x+'-'+i+'-'+k]||0))));
+ let head,rows;
+ if(t=='final'){
+  for(let x=0;x<d.length;x++)for(let k=0;k<j;k++){
+   const col=marks[x].map(r=>r[k]).sort((a,b)=>a-b);
+   if(col.some((v,i)=>v!==i+1)){$('msg').textContent=`${d[x]}, judge ${J(k)}: use each place from 1 to ${n} exactly once.`;return}
+  }
+  const p=marks.map(m=>dance(m,Math.floor(j/2)+1));
+  const places=c.map((_,i)=>p.map(r=>r[i]));
+  const o=overall(places,c.map((_,i)=>marks.flatMap(m=>m[i])));
+  head=['Place','No.',...d,'Total'];
+  rows=c.map((v,i)=>[o.res[i],v,...places[i],o.tot[i]]).sort((a,b)=>a[0]-b[0]);
+ }else{
+  head=['Rank','No.','Recalls'];
+  rows=c.map((v,i)=>[0,v,marks.reduce((a,m)=>a+m[i].reduce((s,q)=>s+q,0),0)]).sort((a,b)=>b[2]-a[2]);
+  rows.forEach((r,i)=>r[0]=i&&rows[i-1][2]==r[2]?rows[i-1][0]:i+1);
+ }
+ $('out').innerHTML=`<h2>${esc($('ev').value||'Results')}</h2><div class="s"><table>${[head,...rows].map(r=>'<tr>'+r.map(v=>`<td>${esc(v)}</td>`).join('')+'</tr>').join('')}</table></div>`;
+}
+try{const o=JSON.parse(localStorage.getItem('ds'));if(o){ids.forEach((i,n)=>$(i).value=o.f[n]);S=o.S;M=o.M;if(S)draw()}}catch(e){}
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
